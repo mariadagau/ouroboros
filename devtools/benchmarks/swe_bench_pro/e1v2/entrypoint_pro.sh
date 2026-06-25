@@ -129,9 +129,14 @@ if [ "${OBO_SELFIMPROVE:-0}" = "1" ]; then
 else
   echo "[pro] ROOT-RUN $IID (self_modification; root digs /app via user_files (HOME=/); post-task evolution=disabled baseline)" >&2
 fi
+# Tool denylist + per-task memory mode are passthrough knobs (run_pro --disable-tools / --memory-mode).
+# Defaults preserve the original behavior (full web/browser/vision + claude_code_edit disabled; shared memory).
+OBO_DISABLE_TOOLS="${OBO_DISABLE_TOOLS:-web_search,browse_page,browser_action,analyze_screenshot,vlm_query,view_image,claude_code_edit}"
+MEMARG=""; [ -n "${OBO_MEMORY_MODE:-}" ] && MEMARG="--memory-mode ${OBO_MEMORY_MODE}"
+echo "[pro] solve tools-disabled=[$OBO_DISABLE_TOOLS] memory=[${OBO_MEMORY_MODE:-default}]" >&2
 "$OBO_PY" -m ouroboros.cli --url http://127.0.0.1:8765 run \
   --jsonl --result-json-out /out/solve_result.json --timeout "${OBO_SOLVE_TIMEOUT:-3000}" \
-  --disable-tools web_search,browse_page,browser_action,analyze_screenshot,vlm_query,view_image,claude_code_edit \
+  --disable-tools "$OBO_DISABLE_TOOLS" $MEMARG \
   "$(cat /opt/problem_statement.txt)" >/out/solve_events.jsonl 2>/out/solve.stderr || true
 bash /opt/ouroboros-ro/devtools/benchmarks/swe_bench_pro/capture_patch.sh "$WORK" "$OBO_BASE_COMMIT" /out/patch.diff 2>/out/capture_patch.stderr || true
 cp /out/patch.status.txt /out/app_status.txt 2>/dev/null || true     # ARCHIVE: what the agent left in /app

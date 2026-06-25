@@ -22,6 +22,7 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[4]))
 
 from devtools.benchmarks.common.run_roots import ensure_outside_repo
+from devtools.benchmarks.common.model_slots import pin_single_model
 
 PRO = pathlib.Path(__file__).resolve().parent              # .../swe_bench_pro/e1v2/
 ROOT = PRO.parent                                          # .../swe_bench_pro/
@@ -78,20 +79,27 @@ def build_prompt(row: dict, self_improve: bool = True) -> str:
 
 def derive_run_settings(base_path: str, out_dir: pathlib.Path, solve_model: str,
                         total_budget: float, per_task_cost: float,
-                        post_task_evolution: bool = True, cadence: str = "every_n:1") -> pathlib.Path:
+                        post_task_evolution: bool = True, cadence: str = "every_n:1",
+                        review_slots: int = 3, review_effort: str = "",
+                        runtime_mode: str = "", image_input_mode: str = "") -> pathlib.Path:
     """Build per-run settings for obo-data from the committed base plus benchmark overrides. Secrets are blanked; live keys enter only through explicit environment opt-in."""
     d = json.loads(pathlib.Path(base_path).expanduser().read_text(encoding="utf-8"))
     d["TOTAL_BUDGET"] = float(total_budget)
     d["OUROBOROS_PER_TASK_COST_USD"] = float(per_task_cost)
-    for k in ("OUROBOROS_MODEL", "OUROBOROS_MODEL_HEAVY", "OUROBOROS_MODEL_LIGHT", "OUROBOROS_MODEL_FALLBACKS"):
-        d[k] = solve_model          # pin all slots (insurance against settings.json drift)
-    d["OUROBOROS_REVIEW_MODELS"] = ",".join([solve_model] * 3)
-    d["OUROBOROS_SCOPE_REVIEW_MODEL"] = solve_model
-    for k in ("OUROBOROS_EFFORT_TASK", "OUROBOROS_EFFORT_EVOLUTION", "OUROBOROS_EFFORT_REVIEW",
-              "OUROBOROS_EFFORT_SCOPE_REVIEW", "OUROBOROS_EFFORT_DEEP_SELF_REVIEW",
-              "OUROBOROS_EFFORT_CONSCIOUSNESS"):
-        d[k] = "high"
-    d["OUROBOROS_ALLOW_MUTATIVE_SUBAGENTS"] = "true"
+    # Profile-driven: the passed settings file is the source of truth. We only pin
+    # the model slots to --solve-model (a convenience override) and lighten the
+    # review triad to --review-slots copies (a single-model run has no reviewer
+    # diversity anyway; single_reviewer_no_diversity stays loud). Efforts,
+    # runtime_mode, image_input_mode, task_review_mode, etc. flow from the profile
+    # unless an explicit override flag is passed.
+    if solve_model:
+        pin_single_model(solve_model, review_slots=review_slots,
+                         review_effort=review_effort, target=d)
+    if runtime_mode:
+        d["OUROBOROS_RUNTIME_MODE"] = runtime_mode
+    if image_input_mode:
+        d["OUROBOROS_IMAGE_INPUT_MODE"] = image_input_mode
+    d.setdefault("OUROBOROS_ALLOW_MUTATIVE_SUBAGENTS", "true")
     d["OUROBOROS_SERVER_HOST"] = "127.0.0.1"
     d["OUROBOROS_SERVER_PORT"] = 8765
     # cadence "off" disables evolution through the documented POST_TASK_EVOLUTION
@@ -222,7 +230,7 @@ def run_instance(cid: str, row: dict, args, api_key: str, seed_settings: pathlib
         "-e", f"OUROBOROS_MODEL_HEAVY={args.solve_model}",
         "-e", f"OUROBOROS_MODEL_LIGHT={args.solve_model}",
         "-e", f"OUROBOROS_MODEL_FALLBACKS={args.solve_model}",
-        "-e", "OUROBOROS_RUNTIME_MODE=pro",
+        "-e", f"OUROBOROS_RUNTIME_MODE={args.runtime_mode or 'pro'}",
         "-e", "OUROBOROS_PRE_PUSH_TESTS=0",
         "-e", f"TOTAL_BUDGET={task_total}",
         "-e", f"OUROBOROS_PER_TASK_COST_USD={args.per_task_cost}",
@@ -240,6 +248,8 @@ def run_instance(cid: str, row: dict, args, api_key: str, seed_settings: pathlib
         "-e", "OUROBOROS_MAX_SUBAGENT_DEPTH=2",
         "-e", "OUROBOROS_MAX_ACTIVE_SUBAGENTS_PER_ROOT=3",
         "-e", "OUROBOROS_SUBAGENT_WORKTREE_ROOT=/Ouroboros/subagent_worktrees",
+        "-e", f"OBO_MEMORY_MODE={args.memory_mode}",
+        "-e", f"OBO_DISABLE_TOOLS={args.disable_tools}",
         "-v", f"{env_vol}:/opt/miniconda3/envs/oboros:ro",
         "-v", "obo-repo:/obo-repo", "-v", "obo-data:/obo-data",
         *M(SRC, "/opt/ouroboros-ro"),
@@ -379,18 +389,33 @@ def main() -> int:
     ap.add_argument("--out-dir", required=True)
     ap.add_argument("--settings", default=str(PRO / "settings_base.json"),
                     help="benchmark base settings.json (committed template, not a personal agent folder)")
-    ap.add_argument("--solve-model", default="anthropic/claude-sonnet-4.5")
+    ap.add_argument("--solve-model", default="openai/gpt-5.5")
     ap.add_argument("--total-budget", type=float, default=500.0)
     ap.add_argument("--per-task-cost", type=float, default=25.0)
     ap.add_argument("--mem-limit", default="8g",
                     help="docker --memory cap per instance container (e.g. 8g). Bounds a runaway "
                          "search/process so it OOMs the container cleanly (exit 137) instead of the "
                          "host OOM-killer ambiguously SIGKILLing the worker. Empty string disables.")
-    ap.add_argument("--model-name", default="ouroboros-e1-pro-sonnet-4.5")
+    ap.add_argument("--model-name", default="ouroboros-e1-pro-gpt-5.5")
     ap.add_argument("--solve-timeout", type=int, default=4500,
                     help="root task timeout for solving /app.")
     ap.add_argument("--cadence", default="every_n:1",
                     help="native post-task evolution cadence: every_n:<k> | llm | off (default every_n:1).")
+    ap.add_argument("--review-slots", type=int, default=3,
+                    help="reviewer slot count (all pinned to --solve-model). 1 = single reviewer "
+                         "(loud single_reviewer_no_diversity). Default 3 (back-compat).")
+    ap.add_argument("--review-effort", default="",
+                    help="reasoning effort for review + scope-review; empty = take from the profile.")
+    ap.add_argument("--runtime-mode", default="",
+                    help="OUROBOROS_RUNTIME_MODE override (light|advanced|pro); empty = take from the profile.")
+    ap.add_argument("--image-input-mode", default="",
+                    help="OUROBOROS_IMAGE_INPUT_MODE override (auto|inline|caption|off); empty = take from the profile.")
+    ap.add_argument("--memory-mode", default="",
+                    help="per-task solve memory mode (shared|forked|empty); empty = adapter default (shared).")
+    ap.add_argument("--disable-tools",
+                    default="web_search,browse_page,browser_action,analyze_screenshot,vlm_query,view_image,claude_code_edit",
+                    help="comma-separated tools withheld from the solve task. Default disables web/browser/vision "
+                         "and claude_code_edit. Drop view_image from the list to allow native inline vision.")
     ap.add_argument("--absorb-max", type=int, default=1800,
                     help="max wait for absorbed evolution cycle after a task (seconds). Cycle = "
                          "separate evolution task (review triad) plus os.execvpe restart.")
@@ -443,7 +468,9 @@ def main() -> int:
             print(f"[pro] STOP: budget ${args.total_budget} exhausted (spent ${spent:.2f})", file=sys.stderr); break
         task_total = min(args.total_budget, spent + args.per_task_cost)
         seed = derive_run_settings(args.settings, out_dir, args.solve_model, task_total, args.per_task_cost,
-                                   post_task_evolution=args.self_improve, cadence=args.cadence)
+                                   post_task_evolution=args.self_improve, cadence=args.cadence,
+                                   review_slots=args.review_slots, review_effort=args.review_effort,
+                                   runtime_mode=args.runtime_mode, image_input_mode=args.image_input_mode)
         print(f"\n[pro] === task {i}/{len(ids)}: {norm(cid)[:50]} === spent=${spent:.2f} cap=${task_total:.2f} lang={row.get('repo_language')}", file=sys.stderr)
         res = normalize_result(run_instance(cid, row, args, api_key, seed, task_total), cid, args)
         dump_state(out_dir / cid.replace("/", "_"), img)
