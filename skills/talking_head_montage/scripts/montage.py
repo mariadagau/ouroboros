@@ -147,11 +147,20 @@ def download(url: str, dest_dir: pathlib.Path, idx: int) -> pathlib.Path:
     return out
 
 
+def _try_read_as_file(raw: str) -> str | None:
+    # A long inline JSON blob is a valid path to Path.is_file() until the OS rejects it
+    # (ENAMETOOLONG, embedded NUL, ...) — treat any of those as "not a file" rather than crash.
+    try:
+        p = pathlib.Path(raw).expanduser()
+        if p.is_file():
+            return p.read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        pass
+    return None
+
+
 def load_timeline(raw: str) -> list:
-    text = raw
-    p = pathlib.Path(raw).expanduser()
-    if p.is_file():
-        text = p.read_text(encoding="utf-8")
+    text = _try_read_as_file(raw) or raw
     try:
         data = json.loads(text)
     except json.JSONDecodeError as exc:

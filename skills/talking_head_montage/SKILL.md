@@ -7,6 +7,8 @@ runtime: python3
 scripts:
   - name: montage.py
     description: Probe media files and render talking-head + B-roll composites with ffmpeg.
+  - name: subtitles.py
+    description: Burn animated N-word lower-third captions (fade in/out) onto a video using bundled fonts.
 permissions: [subprocess, net]
 env_from_settings: []
 when_to_use: The user has a talking-head video (or one is about to be produced) and wants B-roll inserted at specific moments — AI-generated clips (e.g. Higgsfield exports), real footage, or photos — cut away over the speaker or shown picture-in-picture, with the speaker's voice continuing underneath.
@@ -109,10 +111,50 @@ timelines or 4K sources:
   the resulting files with a separate `ffmpeg -f concat` pass (or a follow-up
   skill call) rather than trying to grow one render past the ceiling.
 
+## Animated subtitles (`subtitles.py`)
+
+Burns TikTok/Reels-style captions onto a video: words are grouped N at a time
+(default 3) and each group fades in/out on the lower third, styled via an ASS
+file rendered with `libass`. Two open (SIL OFL) fonts are bundled under
+`assets/fonts/` so rendering looks identical on any host, independent of what
+fonts the machine running the skill happens to have installed:
+
+- **`Montserrat SemiBold`** (default) — clean sans, white, for the running
+  word-group captions.
+- **`Montserrat SemiBold Italic`** and **`EB Garamond 12`** (italic) — for a
+  hook-title look on a single static line, if a caller wants that instead of
+  the running captions.
+
+```text
+skill_exec(
+  skill="talking_head_montage",
+  script="subtitles.py",
+  args=[
+    "burn",
+    "--main", "/path/to/edited.mp4",
+    "--words", "[{\"word\":\"вещи,\",\"start\":0.10,\"end\":0.45},{\"word\":\"которые\",\"start\":0.45,\"end\":0.85},{\"word\":\"стоят\",\"start\":0.85,\"end\":1.15}]",
+    "--output", "captioned.mp4"
+  ]
+)
+```
+
+`--words` is a JSON array of `{"word", "start", "end"}` (seconds) — the same
+shape a word-level ASR transcript (e.g. Whisper's per-word output) produces,
+either inline or as a path to a `.json` file. Defaults: `--group-size 3`,
+font size ~3.4% of video height, bottom margin ~12% of video height (lower
+third), fade-in 180ms / fade-out 150ms per group (clamped to at most 40% of
+that group's on-screen time so a very short group never freezes mid-fade).
+Override any of these — see `subtitles.py burn --help` semantics in the
+argparse definitions for the full flag list.
+
+This skill does not itself run speech-to-text; feed it a transcript produced
+however the caller obtains one.
+
 ## Errors
 
 All failures — bad JSON, overlapping windows, a source file that doesn't
 exist, ffmpeg/ffprobe missing, a download over the size/time cap, ffmpeg
-itself failing or timing out — print a single `⚠️ MONTAGE_ERROR: ...` line to
-stderr and exit non-zero; `skill_exec`'s result reports the `exit_code` and
-captured stderr so the agent can see exactly what to fix and retry.
+itself failing or timing out — print a single `⚠️ MONTAGE_ERROR: ...`
+(`montage.py`) or `⚠️ SUBTITLES_ERROR: ...` (`subtitles.py`) line to stderr
+and exit non-zero; `skill_exec`'s result reports the `exit_code` and captured
+stderr so the agent can see exactly what to fix and retry.
