@@ -11,6 +11,8 @@ scripts:
     description: Burn animated N-word lower-third captions (fade in/out) onto a video using bundled fonts.
   - name: grade.py
     description: Apply color/light correction (contrast, split-tone warmth, shadow lift, vignette) to a video.
+  - name: retouch.py
+    description: Skin-tone-masked, edge-preserving smoothing (medium beauty retouch) for talking-head footage.
 permissions: [subprocess, net]
 env_from_settings: []
 when_to_use: The user has a talking-head video (or one is about to be produced) and wants B-roll inserted at specific moments — AI-generated clips (e.g. Higgsfield exports), real footage, or photos — cut away over the speaker or shown picture-in-picture, with the speaker's voice continuing underneath.
@@ -176,15 +178,50 @@ preset; `--warmth`/`--lift`/`--vignette` at `0` disable that stage entirely
 
 **Pipeline order**: grade the footage (main + any B-roll/PiP inserts, so
 everything matches) *before* burning subtitles — text should sit on top of
-the final grade, not get color-shifted with it. Recommended order: cut →
-`montage.py build` (B-roll) → `grade.py apply` → `subtitles.py burn`.
+the final grade, not get color-shifted with it. Run `retouch.py` (below)
+*before* grading, since split-toning shifts hue/chroma and would throw off
+the skin-tone mask if it ran first. Recommended order: cut →
+`montage.py build` (B-roll) → `retouch.py apply` → `grade.py apply` →
+`subtitles.py burn`.
+
+## Skin retouch (`retouch.py`)
+
+A "medium" beauty retouch for talking-head footage: softens skin
+texture/small blemishes without smoothing the whole frame or melting facial
+features. It masks pixels by YCbCr skin-tone range, blurs *only* that mask
+(feathered edges, not a hard cutout), and blends in an edge-preserving
+`smartblur` there — `smartblur`'s edge threshold keeps eyes/brows/lips/
+hairline crisp because it only smooths low-contrast (flat/gradient) regions,
+which is what makes this read as retouch rather than a blur filter.
+
+```text
+skill_exec(
+  skill="talking_head_montage",
+  script="retouch.py",
+  args=["apply", "--main", "/path/to/graded_input.mp4", "--output", "retouched.mp4"]
+)
+```
+
+Three presets — `light` / `medium` (default) / `strong` — scale radius,
+smartblur strength/threshold, mask feathering, and overall blend strength
+together; each is also overridable individually (`--radius`, `--amount`,
+`--edge-threshold`, `--feather`, `--strength`).
+
+**Known limitation, by design of any chroma-range skin detector**: the mask
+is hue-based, not face-detection-based (no ML model, no extra dependency —
+consistent with the rest of this skill), so strongly saturated warm-orange/
+brown objects near skin hue (wood props, warm hair, orange lighting) can
+partially fall inside the mask too and get lightly softened along with skin.
+`--cb-low`/`--cb-high`/`--cr-low`/`--cr-high` narrow or widen the detected
+range if a specific shot needs it.
 
 ## Errors
 
 All failures — bad JSON, overlapping windows, a source file that doesn't
 exist, ffmpeg/ffprobe missing, a download over the size/time cap, ffmpeg
 itself failing or timing out — print a single `⚠️ MONTAGE_ERROR: ...`
-(`montage.py`), `⚠️ SUBTITLES_ERROR: ...` (`subtitles.py`), or
-`⚠️ GRADE_ERROR: ...` (`grade.py`) line to stderr and exit non-zero;
-`skill_exec`'s result reports the `exit_code` and captured stderr so the
-agent can see exactly what to fix and retry.
+(`montage.py`), `⚠️ SUBTITLES_ERROR: ...` (`subtitles.py`),
+`⚠️ GRADE_ERROR: ...` (`grade.py`), or `⚠️ RETOUCH_ERROR: ...`
+(`retouch.py`) line to stderr and exit non-zero; `skill_exec`'s result
+reports the `exit_code` and captured stderr so the agent can see exactly
+what to fix and retry.
