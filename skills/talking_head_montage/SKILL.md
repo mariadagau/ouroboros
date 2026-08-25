@@ -9,6 +9,8 @@ scripts:
     description: Probe media files and render talking-head + B-roll composites with ffmpeg.
   - name: subtitles.py
     description: Burn animated N-word lower-third captions (fade in/out) onto a video using bundled fonts.
+  - name: grade.py
+    description: Apply color/light correction (contrast, split-tone warmth, shadow lift, vignette) to a video.
 permissions: [subprocess, net]
 env_from_settings: []
 when_to_use: The user has a talking-head video (or one is about to be produced) and wants B-roll inserted at specific moments — AI-generated clips (e.g. Higgsfield exports), real footage, or photos — cut away over the speaker or shown picture-in-picture, with the speaker's voice continuing underneath.
@@ -150,11 +152,39 @@ argparse definitions for the full flag list.
 This skill does not itself run speech-to-text; feed it a transcript produced
 however the caller obtains one.
 
+## Color/light correction (`grade.py`)
+
+Applies a grade via ffmpeg's `eq`/`colorbalance`/`curves`/`vignette` filters —
+contrast, a warm-highlight/cool-shadow split tone, a gentle shadow lift (deep
+but not fully crushed blacks), and a soft vignette.
+
+```text
+skill_exec(
+  skill="talking_head_montage",
+  script="grade.py",
+  args=["apply", "--main", "/path/to/cut.mp4", "--output", "graded.mp4"]
+)
+```
+
+Two presets: **`moodboard`** (default) — the warm-highlight/cool-shadow,
+deep-shadow, gently vignetted look described above — and **`neutral`** (every
+parameter at its unchanged value, i.e. no-op, useful as a base to dial up
+from). Any of `--contrast`, `--saturation`, `--brightness`, `--warmth`,
+`--lift`, `--vignette` overrides that one parameter on top of the chosen
+preset; `--warmth`/`--lift`/`--vignette` at `0` disable that stage entirely
+(0 warmth = no split tone, 0 lift = pure-black shadows, 0 vignette = off).
+
+**Pipeline order**: grade the footage (main + any B-roll/PiP inserts, so
+everything matches) *before* burning subtitles — text should sit on top of
+the final grade, not get color-shifted with it. Recommended order: cut →
+`montage.py build` (B-roll) → `grade.py apply` → `subtitles.py burn`.
+
 ## Errors
 
 All failures — bad JSON, overlapping windows, a source file that doesn't
 exist, ffmpeg/ffprobe missing, a download over the size/time cap, ffmpeg
 itself failing or timing out — print a single `⚠️ MONTAGE_ERROR: ...`
-(`montage.py`) or `⚠️ SUBTITLES_ERROR: ...` (`subtitles.py`) line to stderr
-and exit non-zero; `skill_exec`'s result reports the `exit_code` and captured
-stderr so the agent can see exactly what to fix and retry.
+(`montage.py`), `⚠️ SUBTITLES_ERROR: ...` (`subtitles.py`), or
+`⚠️ GRADE_ERROR: ...` (`grade.py`) line to stderr and exit non-zero;
+`skill_exec`'s result reports the `exit_code` and captured stderr so the
+agent can see exactly what to fix and retry.
