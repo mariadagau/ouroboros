@@ -154,6 +154,38 @@ argparse definitions for the full flag list.
 This skill does not itself run speech-to-text; feed it a transcript produced
 however the caller obtains one.
 
+### Top title / disclaimer (`subtitles.py title`)
+
+A separate, static overlay for "what this video is about" — a hook title
+and/or a smaller disclaimer line pinned near the top of the frame for the
+whole video (or a chosen duration), styled like the italic-serif-title +
+small-sans-caption look from the reference moodboard: **`EB Garamond 12`**
+(already-italic family) for the title, **`Montserrat SemiBold`** for the
+smaller line underneath.
+
+```text
+skill_exec(
+  skill="talking_head_montage",
+  script="subtitles.py",
+  args=[
+    "title",
+    "--main", "/path/to/graded.mp4",
+    "--title", "вещи, которые стоят\nсвоих денег",
+    "--subtitle", "(дисклеймер: личный опыт, не медицинский совет)",
+    "--output", "titled.mp4"
+  ]
+)
+```
+
+`--title` and `--subtitle` are independent — pass either or both. A line
+break in `--title` (a real newline or the literal two characters `\n`, both
+work) renders as two title lines, as in the example above. Defaults: title
+size ~4.2% of video height, subtitle ~2.6%, top margin ~5%, 400ms fade-in
+then holds (no fade-out) for `--duration` seconds (default: the whole
+video). `--title-font`/`--subtitle-font` accept any of the bundled families
+(see the caption section above) if the italic-serif/sans pairing isn't what
+a given video needs.
+
 ## Color/light correction (`grade.py`)
 
 Applies a grade via ffmpeg's `eq`/`colorbalance`/`curves`/`vignette` filters —
@@ -177,12 +209,14 @@ preset; `--warmth`/`--lift`/`--vignette` at `0` disable that stage entirely
 (0 warmth = no split tone, 0 lift = pure-black shadows, 0 vignette = off).
 
 **Pipeline order**: grade the footage (main + any B-roll/PiP inserts, so
-everything matches) *before* burning subtitles — text should sit on top of
+everything matches) *before* burning any text — text should sit on top of
 the final grade, not get color-shifted with it. Run `retouch.py` (below)
 *before* grading, since split-toning shifts hue/chroma and would throw off
 the skin-tone mask if it ran first. Recommended order: cut →
 `montage.py build` (B-roll) → `retouch.py apply` → `grade.py apply` →
-`subtitles.py burn`.
+`subtitles.py burn` (running captions) → `subtitles.py title` (top
+title/disclaimer) — the last two are independent overlays and can run in
+either order.
 
 ## Skin retouch (`retouch.py`)
 
